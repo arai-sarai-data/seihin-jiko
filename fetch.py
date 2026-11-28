@@ -12,6 +12,7 @@ import csv
 import io
 import re
 import secrets
+import unicodedata
 import time
 from collections import Counter, defaultdict
 
@@ -124,7 +125,7 @@ def g(r, *keys):
     return ""
 
 
-SERIOUS = ("死亡", "重症", "重傷", "1か月以上", "１か月以上", "１ヶ月以上", "1ヶ月以上")
+SERIOUS = ("死亡", "重症", "重傷", "1カ月以上", "1か月以上", "1ヶ月以上", "1ヵ月以上")  # 比較の前に全角→半角にそろえる
 
 
 def run():
@@ -153,12 +154,15 @@ def run():
                 "pref": g(r, "都道府県"), "src": g(r, "情報提供元")})
     oc.check(len(recs) >= 1000, "事故情報が少なすぎます(%d件)" % len(recs))
     oc.log("取り込み", len(recs), "件")
-    serious = lambda h: any(w in h for w in SERIOUS)
-    acc = [x for x in recs if x["kind"] == "事故情報"]
+    serious = lambda h: any(w in unicodedata.normalize("NFKC", h) for w in SERIOUS)
+    # 製品の事故だけ（医療・福祉・教育などの「サービス」分類は除く）
+    acc = [x for x in recs if x["kind"] == "事故情報" and "サービス" not in x["cat"] and x["cat"] != "（分類なし）"]
     yr = lambda s: (re.match(r"(\d{4})年", s) or [None, ""])[1]
     meth = ("消費者庁「事故情報データバンク」の全登録データ（%s件、%s取得）を集計。"
             "「事故情報」は実際に起きた事故、「危険情報」は事故には至らなかったが危険を感じた事例です。"
             "製品の欠陥と確認された事故だけでなく、使い方による事故や原因調査中のものも含みます。"
+            "医療・福祉・教育などのサービスに関する事故は除き、製品（食品・化粧品・家電・乗り物・住まいなど）の事故だけを数えています。"
+            "「死亡・重症など」は傷病の程度が死亡または治療1か月以上のものです。"
             "件数は販売台数や利用者数の多さにも左右されます。" % (format(len(recs), ","), oc.today()))
 
     def rank(rows, keyf, label):
@@ -179,7 +183,7 @@ def run():
               "rows": rank(acc, lambda x: x["sub"] and "%s（%s）" % (x["sub"], x["cat"]), "品目")[:100],
               "method": meth, "share_label": "k", "share_value": "n", "columns": cols("品目")})
     sr = sorted(rank(acc, lambda x: x["sub"] and "%s（%s）" % (x["sub"], x["cat"]), "品目"), key=lambda r: -r["serious"])
-    R.append({"id": "serious", "tab": "重い被害", "title": "死亡・重症などが多い品目 トップ100", "desc": "傷病の程度が死亡・重症（1か月以上）などの事故の件数順。",
+    R.append({"id": "serious", "tab": "重い被害", "title": "死亡・重症などが多い品目 トップ100", "desc": "傷病の程度が死亡、または治療1か月以上の事故の件数順。",
               "rows": [r for r in sr if r["serious"] > 0][:100], "method": meth, "share_label": "k", "share_value": "serious", "columns": cols("品目")})
     R.append({"id": "what", "tab": "事故の種類", "title": "事故の種類（火災・転倒・やけど など）", "desc": "事故内容の区分ごとの件数。",
               "rows": rank(acc, lambda x: x["what"], "種類")[:50], "method": meth, "share_label": "k", "share_value": "n", "columns": cols("事故の種類")})
@@ -197,7 +201,7 @@ def run():
     retrieved = oc.today()
     meta = {"data_period": "登録データ %s件（うち事故情報 %s件）／検索は新しい%s件" % (format(len(recs), ","), format(len(acc), ","), format(len(pick), ",")),
             "stats": [{"label": "登録された事故・危険情報", "value": len(recs), "unit": "件"},
-                      {"label": "実際に起きた事故", "value": len(acc), "unit": "件"},
+                      {"label": "製品で実際に起きた事故", "value": len(acc), "unit": "件"},
                       {"label": "うち死亡・重症など", "value": sum(serious(x["harm"]) for x in acc), "unit": "件"}],
             "sources": [{"name": "事故情報データバンク", "org": "消費者庁", "url": SRC,
                          "license": "公共データ利用規約（PDL1.0）。出典：消費者庁「事故情報データバンク」(%s)（%sに検索）を加工して作成。"
